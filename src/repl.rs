@@ -1367,6 +1367,14 @@ fn submit(editor: &mut Editor, shell: &mut Shell) {
     println!();
     io::stdout().flush().ok();
     shell.run_str(&line);
+    // 交互 REPL 专属：下一次提示符重绘前，通报本条命令期间（或空闲期间）
+    // 完成的后台作业。bash 实测只在交互下有该通报；`-c`/piped 的
+    // Shell::run_str 绝不调用，避免破坏非交互口径。
+    // bash 在 exit 命令行上不通报（实测 `sleep 0.2 & ... exit 0` 无 Done 行），
+    // 因为不会再出现下一个提示符；exit_requested 由 exit 内建置位。
+    if shell.exit_requested.is_none() {
+        crate::executor::notify_finished_jobs(shell);
+    }
     posix::enable_raw_mode();
 }
 

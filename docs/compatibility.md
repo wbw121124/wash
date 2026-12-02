@@ -341,7 +341,30 @@ MSYS2 bash 5.3 逐字节对拍（stdout/stderr 归一化/rc）：
   job control on 时记录 `Stopped(sig)`——oracle 实测非交互下 STOP 递送 50ms
   后 `jobs` 仍显示 `Running` 且 `wait %N` 阻塞到作业退出，只有交互 PTY 才
   显示 Stopped）；stopped 状态、后台独立进程组、`fg` 的
-  `tcsetpgrp` 前台交接仅在 PTY 下可观测，以 `tests/e2e/` PTY 套件验证，
-  不做 `-c` 逐字节断言。
+  `tcsetpgrp` 前台交接仅在 PTY 下可观测，不做 `-c` 逐字节断言。
+  这三项的 e2e 覆盖落在 `tests/e2e/job_control_e2e.py`（在 MSYS2 bash -lc
+  内运行，脚本用 `pty.fork` 分别启动 MSYS2 bash 5.3 oracle 与 wash subject，
+  逐条比对真实进程状态三态与归一后的独立输出行序列，逐字节对齐而非子串匹配）：
+  1. 后台作业建立：`sleep N &` → `jobs` 显示 `[1]+  Running ... sleep N &`；
+  2. stopped 状态：`kill -STOP %1` → `jobs` 显示 `[1]+  Stopped ... sleep N`；
+  3. `fg` 前台交接：stopped 作业 `fg %1` → 双方 `WIFEXITED rc=0`（非 TIMEOUT、
+     非信号致死）、命令回显一致、fg 后作业表为空；
+  4. `fg %99` 错误路径：stderr 剥 `bash:` / `wash:` 前缀后逐字节一致、
+     `fg` 命令 rc=1、shell 存活；
+  5. `bg` 续跑（附加）：stopped 作业 `bg %1` → `[1]+ ... &` /
+     `[1]+  Running ...` 双方文本一致；
+  6. 后台作业完成通报（同样 PTY-only）：`sleep 0.2 &` 在提示符空闲期结束后，
+     下一条命令提交时双方均在提示符前打印一次 `[1]+  Done ... sleep 0.2`
+     （无尾部 ` &`），随后 `jobs` 表清空；通报恰好一次，不重复；
+  7. 非零退出通报：后台 `bash -c 'exit 7'` 完成 → `[1]+  Exit 7 ...`；
+  8. 信号终止通报：后台作业 `kill -TERM %%` → `[1]+  Terminated ...`。
+  通报只在交互 REPL `submit()`（`src/repl.rs`）调用，退出命令行上不打印
+  （oracle 实测），`-c` / piped 的 `Shell::run_str` 绝不调用；`JobInfo.notified`
+  保证同一作业只通报一次（`docs/compatibility.md` 此条现已全部覆盖）。
+  Ctrl-Z 时序投递因 cooked/raw 竞态在 oracle 侧不稳，统一改用确定性的
+  `kill -STOP %1`。
+  已知 oracle 抖动（非覆盖缺口）：MSYS2 bash 对 stopped 作业是否在下一提示符
+  额外打印一次 `Stopped` 通报随机器负载在 0~2 次间摆动，因此 stopped 类用例
+  的逐字节断言在高负载重复运行时可能摆动；状态内容本身已对齐。
 
 详细根因存档见 `AGENTS.md`「内建兼容性矩阵 → 已修复缺陷的根因存档」。

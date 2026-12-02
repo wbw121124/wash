@@ -2668,7 +2668,10 @@ run_case A jobs-kill-badspec   'kill %99; echo rc=$?'
 run_case A jobs-x-expand       'sleep 5 & jobs -x test %1 -gt 0; echo rc=$?'
 run_case A jobs-x-bad          'sleep 5 & jobs -x echo %99; echo rc=$?'
 run_case A jobs-wait-none      'sleep 0.2 & kill %1; wait; echo rc=$?'
-run_case A jobs-wait-pid       'sleep 0.2 & p=$!; kill $p; wait $p; echo rc=$?'
+# 慢作业栅栏纪律：必须用 sleep 5，不能用 0.2 —— 否则 kill $p 与 sleep 自然退出
+# 赛跑，bash 侧 wait $p 在 0.2s 已过后返回 0、kill 抢先则返回 143，oracle 自身
+# 抖动（实测 8 次中 1 次 rc=0）。sleep 5 令 kill 稳定命中存活作业，双方 5/5 rc=143。
+run_case A jobs-wait-pid       'sleep 5 & p=$!; kill $p; wait $p; echo rc=$?'
 run_case A jobs-bg-running     'sleep 0.2 & bg; echo rc=$?'
 run_case A jobs-fg-nocontrol   'sleep 0.2 & fg; echo rc=$?'
 

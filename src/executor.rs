@@ -3819,6 +3819,7 @@ fn execute_background(p: &Pipeline, sh: &mut Shell, path: Option<&str>) -> i32 {
         jobno,
         stopped_signal: None,
         pgid: if job_ctl { pid } else { 0 },
+        notified: false,
     });
     sh.bg_pid = pid;
     // bash 只在交互式 shell（且打开了作业控制）里通报后台作业的启动；
@@ -3878,6 +3879,7 @@ fn execute_background_andor(a: &AndOr, sh: &mut Shell, path: Option<&str>) -> i3
         jobno,
         stopped_signal: None,
         pgid: if job_ctl { pid } else { 0 },
+        notified: false,
     });
     sh.bg_pid = pid;
     if sh.interactive {
@@ -3984,8 +3986,53 @@ fn reap_finished_jobs(sh: &mut Shell) {
                 posix::JobWaitState::Continued => {
                     j.done = false;
                     j.stopped_signal = None;
+                    // STOP 通报已消费；再次 STOP 时要能重新通报。
+                    j.notified = false;
                 }
             }
+        }
+    }
+}
+
+/// 在交互 REPL 提交一条命令之后、下一次提示符出现之前，通报自上次通报以来
+/// 完成的后台作业。bash（MSYS2 5.3.20，oracle 实测）的确切格式：
+///   `[1]+  Done                       sleep 0.2`
+/// 与 `jobs` 内建共用同一列宽规则（状态列 `{:<27}`），但 Done 行不带尾部
+/// ` &`；通报后该作业从 bash 的作业表消失（随后 `wait %1` 报 no such job）。
+///
+/// 只在交互 REPL 的 submit 路径调用；`-c` / piped 的 `Shell::run_str`
+/// 绝不调用，否则会破坏非交互口径（oracle 实测非交互从不打印该通报）。
+pub fn notify_finished_jobs(sh: &mut Shell) {
+    if !job_control_active(sh) {
+        return;
+    }
+    // 空闲等待期间作业可能已经结束但尚未被收割；提交点先非阻塞收割一次。
+    reap_finished_jobs(sh);
+    let n = sh.job_table.len();
+    let mut done_pids: Vec<i32> = Vec::new();
+    for (i, j) in sh.job_table.iter_mut().enumerate() {
+        if !j.done || j.notified {
+            continue;
+        }
+        // 与 jobs 内建同一 marker 规则：最后一个 `+`、倒数第二个 `-`、
+        // 其余空格（oracle 实测两个作业同时结束时为 `[1]-` / `[2]+`）。
+        let marker = if i + 1 == n {
+            '+'
+        } else if i + 2 == n {
+            '-'
+        } else {
+            ' '
+        };
+        let state = crate::builtins::job_state(j);
+        println!("[{}]{}  {:<27}{}", j.jobno, marker, state, j.command);
+        j.notified = true;
+        done_pids.push(j.pid);
+    }
+    if !done_pids.is_empty() {
+        let _ = std::io::stdout().flush();
+        for pid in done_pids {
+            sh.jobs.retain(|&p| p != pid);
+            sh.job_table.retain(|j| j.pid != pid);
         }
     }
 }

@@ -5,6 +5,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added（2026-12-02：交互后台作业完成通报 + PTY e2e 全覆盖）
+
+- **交互 REPL 后台作业完成通报**：`JobInfo` 新增 `notified` 标志；
+  `notify_finished_jobs()`（`src/executor.rs`）在交互 `submit()` 提交一条命令
+  之后、下一次提示符重绘之前，先非阻塞收割再通报完成的后台作业。格式与
+  `jobs` 共用 `{:<27}` 列宽，Done 行不带尾部 ` &`，通报后作业从表中移除；
+  `jobs` 内建渲染 Done/Exit/Terminated 行时同样置位 `notified`，
+  `bg` / CONT 续跑时清零以便再次通报。仅在交互路径调用——`-c` / piped 的
+  `Shell::run_str` 绝不调用，`exit` 命令行上亦不通报（均为 oracle 实测）。
+- **PTY 作业控制 e2e 8 项逐字节覆盖**：新增 `tests/e2e/job_control_e2e.py`
+  （MSYS2 bash -lc 内运行，`pty.fork` 分别起 oracle 与 subject，逐条比对进程
+  状态三态 WIFEXITED/WIFSIGNALED/TIMEOUT 与归一后独立输出行序列逐字节相等，
+  非子串弱断言）：后台作业建立、SIGSTOP 后 Stopped、`fg` 前台交接（双方
+  EXIT(0)）、`fg %99` 错误路径、`bg` 续跑、Done 通报一次且 jobs 清空、
+  Exit 7、Terminated，实测 8/8 PASS。`docs/compatibility.md` 的 PTY-only
+  边界条目据此更新为全覆盖。
+
 ### Fixed（2026-11-26/27 窄边界清零轮）
 
 - **`! pipeline` 取反**：`Pipeline` 新增 `negate` 字段，parser 在流水线首段

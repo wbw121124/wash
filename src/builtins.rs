@@ -7234,7 +7234,7 @@ fn refresh_job_states(sh: &mut Shell) {
 ///   Exit N（非零普通退出）/ 信号名（status=128+sig，如 Terminated）。
 /// 信号名取自 oracle（MSYS2 bash 5.3.20 `kill -l` + 各信号 `jobs %1` 实测），
 /// 与 Cygwin strsignal 文案一致。
-fn job_state(j: &JobInfo) -> String {
+pub(crate) fn job_state(j: &JobInfo) -> String {
     if let Some(sig) = j.stopped_signal {
         // bash renders a stopped job by its signal: SIGTSTP(20) -> `Stopped`,
         // SIGTTIN(21) -> `Stopped (tty input)`, SIGTTOU(22) -> `Stopped (tty
@@ -7405,8 +7405,20 @@ fn builtin_jobs(argv: &[String], sh: &mut Shell) -> i32 {
         (Some(v), rc)
     };
 
-    let n = sh.job_table.len();
-    for (i, j) in sh.job_table.iter().enumerate() {
+    // 已通报过的作业不再出现在 jobs 视图里（bash 通报一次后即从作业表消失）。
+    // `notify_finished_jobs` 会移除它们；这里额外跳过由 jobs 自身渲染 Done 行
+    // 而标记 notified 的作业，避免同一行被通报两次。
+    let n = sh.job_table
+        .iter()
+        .filter(|j| !j.notified || j.stopped_signal.is_some())
+        .count();
+    let mut visible = 0usize;
+    for (i, j) in sh.job_table.iter_mut().enumerate() {
+        // 完成的作业通报一次后不再列出；stopped 作业通报后仍保留在表中
+        // （bash 语义：jobs 会再次显示它，直到 fg/bg/wait 处理）。
+        if j.notified && j.done {
+            continue;
+        }
         if let Some(w) = &wanted {
             if !w.contains(&i) {
                 continue;
@@ -7422,9 +7434,9 @@ fn builtin_jobs(argv: &[String], sh: &mut Shell) -> i32 {
             continue;
         }
         // 最后一个作业标 `+`、倒数第二个标 `-`、其余留空（bash 语义）。
-        let marker = if i + 1 == n {
+        let marker = if visible + 1 == n {
             '+'
-        } else if i + 2 == n {
+        } else if visible + 2 == n {
             '-'
         } else {
             ' '
@@ -7446,6 +7458,12 @@ fn builtin_jobs(argv: &[String], sh: &mut Shell) -> i32 {
         } else {
             println!("[{}]{}  {:<27}{}{}", j.jobno, marker, state, j.command, amp);
         }
+        // jobs 渲染 Done/Exit N/Terminated 行本身就是 bash 的「通报」，标记后
+        // submit 末端的 notify_finished_jobs 不再重复打印同一行。
+        if j.done {
+            j.notified = true;
+        }
+        visible += 1;
     }
     spec_rc
 }
@@ -7541,6 +7559,8 @@ fn builtin_bg(argv: &[String], sh: &mut Shell) -> i32 {
         }
         sh.job_table[idx].done = false;
         sh.job_table[idx].stopped_signal = None;
+        // STOP 通报已消费；续跑后若再次被 STOP，需能重新通报。
+        sh.job_table[idx].notified = false;
         println!("[{}]+ {} &", jobno, sh.job_table[idx].command);
     }
     0

@@ -507,6 +507,12 @@ pub struct JobInfo {
     /// background child calls `setpgid(0, 0)`), or `0` when it shares the
     /// shell's group.  `fg` hands the terminal foreground group to this pgid.
     pub pgid: i32,
+    /// Whether the shell has already reported this job's termination to the
+    /// user (the interactive `[N]+  Done  command` notification at prompt
+    /// time, or a `jobs` listing that rendered the same Done line).  bash
+    /// reports each finished job exactly once; `notify_finished_jobs` and
+    /// `jobs` both set this so the line is never duplicated.
+    pub notified: bool,
 }
 
 /// bash names the input source in parse-error prefixes: `-c` for a command
